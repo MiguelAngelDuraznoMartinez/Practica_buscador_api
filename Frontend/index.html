@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Buscador</title>
+    <link rel="stylesheet" href="style.css">
+
+    <style>
+        /* Clase utilitaria para ocultar elementos */
+        .hidden { display: none !important; }
+
+        /* Contenedor para centrar el spinner */
+        .loading-overlay {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 40px;
+            grid-column: 1 / -1; 
+        }
+
+        /* El icono SVG animado */
+        .spinner {
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite; 
+            color: var(--primary, #8b5cf6); 
+        }
+
+        /* Definición de la animación de rotación */
+        @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>Buscador</h1>
+
+        <div class="search-panel">
+            <div class="main-search-bar">
+                <input type="text" id="searchInput" placeholder="Buscar productos (Ej: laptop, gamer, nike...)">
+                <button class="btn btn-primary" onclick="handleSearchBtn()">Buscar</button>
+                <button class="btn btn-secondary" onclick="clearFilters()">Limpiar</button>
+            </div>
+
+            <div class="advanced-filters">
+                <div class="filter-group">
+                    <label>Categoría</label>
+                    <select id="categorySelect">
+                        <option value="">Todas</option>
+                        <option value="Electronica">Electrónica</option>
+                        <option value="Ropa">Ropa</option>
+                        <option value="Deportes">Deportes</option>
+                        <option value="Hogar">Hogar</option>
+                    </select>
+                </div>
+                <div class="filter-group">
+                    <label>Precio Mín ($)</label>
+                    <input type="number" id="minPrice" placeholder="0">
+                </div>
+                <div class="filter-group">
+                    <label>Precio Máx ($)</label>
+                    <input type="number" id="maxPrice" placeholder="Max">
+                </div>
+                <div class="filter-group">
+                    <label>Tags</label>
+                    <input type="text" id="tagInput" placeholder="Ej: oferta, premium">
+                </div>
+                <div class="filter-group">
+                    <label>Ordenar</label>
+                    <select id="sortSelect">
+                        <option value="relevance">Relevancia</option>
+                        <option value="price_asc">Precio: Bajo a Alto</option>
+                        <option value="price_desc">Precio: Alto a Bajo</option>
+                        <option value="newest">Más nuevos</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <div id="statusMsg" class="results-status"></div>
+
+        <div id="loadingIndicator" class="loading-overlay hidden">
+            <svg class="spinner" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+        </div>
+
+        <div id="resultsGrid" class="results-grid"></div>
+
+        <div class="pagination-controls">
+            <button id="prevBtn" class="btn btn-secondary" onclick="changePage(-1)" disabled>Anterior</button>
+            <span id="pageIndicator">Página 1</span>
+            <button id="nextBtn" class="btn btn-secondary" onclick="changePage(1)" disabled>Siguiente</button>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = "http://localhost:3000/api/search";
+        let state = { currentPage: 1, totalPages: 1, isLoading: false };
+
+        async function search(page = 1) {
+            state.isLoading = true;
+            state.currentPage = page;
+            updateUIState(); 
+
+            const q = document.getElementById('searchInput').value;
+            const category = document.getElementById('categorySelect').value;
+            const min = document.getElementById('minPrice').value;
+            const max = document.getElementById('maxPrice').value;
+            const tags = document.getElementById('tagInput').value;
+            const sort = document.getElementById('sortSelect').value;
+
+            const params = new URLSearchParams({ q, page, limit: 9, sort });
+            if(category) params.append('category', category);
+            if(min) params.append('min', min);
+            if(max) params.append('max', max);
+            if(tags) params.append('tags', tags);
+
+            try {
+                // Simulamos un pequeño retraso de 500ms para que se alcance a ver el spinner
+                await new Promise(resolve => setTimeout(resolve, 500));
+
+                const response = await fetch(`${API_URL}?${params}`);
+                if (!response.ok) throw new Error("Error server");
+                const data = await response.json();
+                state.totalPages = data.totalPages;
+                renderResults(data);
+
+            } catch (error) {
+                console.error("Error buscando:", error);
+                const grid = document.getElementById('resultsGrid');
+                grid.innerHTML = `
+                    <div class="error-message" style="grid-column: 1/-1; text-align: center; padding: 20px; border: 1px solid coral; border-radius: 8px; background: rgba(255, 127, 80, 0.1);">
+                        <h3>⚠️ Error de Conexión</h3>
+                        <p>No se puede conectar con el Backend.</p>
+                    </div>
+                `;
+                document.getElementById('statusMsg').innerText = "";
+            } finally {
+                state.isLoading = false;
+                updateUIState(); // Aquí se desactiva el spinner
+            }
+        }
+
+        function renderResults(data) {
+            const grid = document.getElementById('resultsGrid');
+            const status = document.getElementById('statusMsg');
+            grid.innerHTML = '';
+
+            if (data.total === 0) {
+                status.innerHTML = "No encontramos productos para esa búsqueda 😔";
+                return;
+            }
+
+            status.innerHTML = `Encontrados: <b>${data.total}</b> (Pág ${data.page}/${data.totalPages})`;
+
+            data.items.forEach(item => {
+                const tagsHTML = item.tags.map(t => `<span class="tag-badge">#${t}</span>`).join('');
+                grid.innerHTML += `
+                    <div class="product-card">
+                        <div class="card-image-placeholder">
+                            ${item.category.substring(0,3).toUpperCase()}
+                        </div>
+                        <div class="card-content">
+                            <span class="card-category">${item.category}</span>
+                            <h3 class="card-title">${item.title}</h3>
+                            <p class="card-description">${item.description}</p>
+                            <div style="margin-bottom: 10px;">${tagsHTML}</div>
+                            <div class="card-footer">
+                                <span class="card-price">$${item.price}</span>
+                                <small style="color: #94a3b8">Score: ${item.score}</small>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        // --- FUNCIÓN CLAVE MODIFICADA ---
+        function updateUIState() {
+            const spinner = document.getElementById('loadingIndicator');
+            const grid = document.getElementById('resultsGrid');
+            
+            if (state.isLoading) {
+                // Si está cargando: Muestra spinner, oculta grid, deshabilita botones
+                spinner.classList.remove('hidden');
+                grid.style.opacity = "0.3"; // Grid muy transparente
+                document.getElementById('statusMsg').innerText = "Buscando...";
+            } else {
+                // Si terminó: Oculta spinner, muestra grid normal
+                spinner.classList.add('hidden');
+                grid.style.opacity = "1";
+            }
+
+            document.getElementById('pageIndicator').innerText = `Página ${state.currentPage}`;
+            document.getElementById('prevBtn').disabled = state.currentPage <= 1 || state.isLoading;
+            document.getElementById('nextBtn').disabled = state.currentPage >= state.totalPages || state.isLoading;
+        }
+
+        window.handleSearchBtn = () => search(1);
+        window.changePage = (dir) => search(state.currentPage + dir);
+        window.clearFilters = () => {
+            document.querySelectorAll('input, select').forEach(i => i.value = '');
+            search(1);
+        };
+
+        document.getElementById('searchInput').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') handleSearchBtn();
+        });
+
+        // Iniciar búsqueda
+        search(1);
+    </script>
+</body>
+</html>
